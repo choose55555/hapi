@@ -359,6 +359,15 @@ function redactQuotedKeyValues(text: string, depth: number): string {
                     }
                 }
             }
+            if (
+                bs % 2 === 1
+                && i + bs < text.length
+                && (text[i + bs] === '"' || text[i + bs] === "'")
+            ) {
+                out.push(text.slice(i, i + bs + 1))
+                i += bs + 1
+                continue
+            }
             out.push(text.slice(i, i + bs))
             i += bs
             continue

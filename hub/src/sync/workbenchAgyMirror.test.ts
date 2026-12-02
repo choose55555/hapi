@@ -413,18 +413,33 @@ describe('WorkbenchAgyMirror discovery, state accuracy, and transcript folding',
             redactMirrorSecrets('-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEF\n-----END PRIVATE KEY-----')
         ).toBe('[已脱敏]')
 
-        const adversarial = '\\"'.repeat(15_000) + ' {"\\u0074oken": "tail_secret_123"}'
+        const adversarial = '\\"'.repeat(15_001) + ' {"\\u0074oken": "tail_secret_123"}'
         const startedAt = Date.now()
         const adversarialOut = redactMirrorSecrets(adversarial)
         expect(Date.now() - startedAt).toBeLessThan(500)
         expect(adversarialOut).toContain('"[已脱敏]"')
         expect(adversarialOut).not.toContain('tail_secret_123')
 
-        const unclosedTripleBs = '\\\\\\"'.repeat(15_000) + ' tail'
+        const unclosedScanChain = '\\"' + '\\\\\\"'.repeat(15_000) + ' {"\\u0074oken": "unclosed_chain_secret_222"}'
+        const startedChainAt = Date.now()
+        const unclosedChainOut = redactMirrorSecrets(unclosedScanChain)
+        expect(Date.now() - startedChainAt).toBeLessThan(500)
+        expect(unclosedChainOut).toContain('"[已脱敏]"')
+        expect(unclosedChainOut).not.toContain('unclosed_chain_secret_222')
+
+        const repeatUnclosedScan = ('\\"a' + '"b"').repeat(15_000) + ' {"\\u0074oken": "repeat_unclosed_secret_333"}'
+        const startedRepeatAt = Date.now()
+        const repeatUnclosedOut = redactMirrorSecrets(repeatUnclosedScan)
+        expect(Date.now() - startedRepeatAt).toBeLessThan(500)
+        expect(repeatUnclosedOut).toContain('"[已脱敏]"')
+        expect(repeatUnclosedOut).not.toContain('repeat_unclosed_secret_333')
+
+        const unclosedTripleBs = '\\\\\\"'.repeat(15_000) + ' {"\\u0074oken": "triple_bs_secret_444"}'
         const startedTripleAt = Date.now()
         const unclosedOut = redactMirrorSecrets(unclosedTripleBs)
         expect(Date.now() - startedTripleAt).toBeLessThan(500)
-        expect(unclosedOut).toBe(unclosedTripleBs)
+        expect(unclosedOut).toContain('"[已脱敏]"')
+        expect(unclosedOut).not.toContain('triple_bs_secret_444')
     })
 })
 
