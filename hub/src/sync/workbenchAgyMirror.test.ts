@@ -460,7 +460,11 @@ describe('WorkbenchAgyMirror strict server-side read-only enforcement', () => {
             WORKBENCH_READONLY_MIRROR_MESSAGE
         )
         expect(() =>
-            SyncEngine.prototype.updateReadState.call(emptyReceiver, MIRROR_ID, 'default', { action: 'mark-read' })
+            SyncEngine.prototype.updateReadState.call(emptyReceiver, MIRROR_ID, 'default', {
+                type: 'read',
+                readRevision: 1,
+                expectedVersion: 1,
+            })
         ).toThrow(WORKBENCH_READONLY_MIRROR_MESSAGE)
         expect(() => SyncEngine.prototype.createScratchlistEntry.call(emptyReceiver, MIRROR_ID, 'draft')).toThrow(
             WORKBENCH_READONLY_MIRROR_MESSAGE
