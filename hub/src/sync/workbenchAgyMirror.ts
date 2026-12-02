@@ -101,8 +101,32 @@ export const workbenchAgyMirrorReadOnlyMiddleware: MiddlewareHandler<WebAppEnv> 
     await next()
 }
 
-const SENSITIVE_KEY_RE =
-    /(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|session[_-]?token|client[_-]?secret|private[_-]?key|password|passwd|secret|token|authorization|cookie)/i
+const SENSITIVE_KEY_WORDS = new Set([
+    'token',
+    'secret',
+    'password',
+    'passwd',
+    'passphrase',
+    'authorization',
+    'cookie',
+    'apikey',
+    'accesstoken',
+    'refreshtoken',
+    'authtoken',
+    'sessiontoken',
+    'clientsecret',
+    'privatekey',
+    'credential',
+    'credentials',
+])
+
+const SENSITIVE_KEY_PAIRS: ReadonlyArray<readonly [string, string]> = [
+    ['api', 'key'],
+    ['private', 'key'],
+    ['access', 'key'],
+    ['secret', 'key'],
+    ['auth', 'key'],
+]
 
 function decodeQuotedKeyEscapes(rawKey: string): string {
     let decoded = rawKey
@@ -126,12 +150,199 @@ function decodeQuotedKeyEscapes(rawKey: string): string {
     return decoded
 }
 
-function isSensitiveQuotedKey(rawKey: string): boolean {
-    return SENSITIVE_KEY_RE.test(rawKey) || SENSITIVE_KEY_RE.test(decodeQuotedKeyEscapes(rawKey))
+function splitIdentifierWords(key: string): string[] {
+    return key
+        .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+        .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter(Boolean)
 }
 
-export function redactMirrorSecrets(text: string): string {
-    return text
+function isSensitiveWordList(words: string[]): boolean {
+    for (let i = 0; i < words.length; i += 1) {
+        if (SENSITIVE_KEY_WORDS.has(words[i])) return true
+        if (i + 1 < words.length) {
+            for (const [first, second] of SENSITIVE_KEY_PAIRS) {
+                if (words[i] === first && words[i + 1] === second) return true
+            }
+        }
+    }
+    return false
+}
+
+function isSensitiveQuotedKey(rawKey: string): boolean {
+    const decoded = decodeQuotedKeyEscapes(rawKey)
+    return isSensitiveWordList(splitIdentifierWords(rawKey)) || isSensitiveWordList(splitIdentifierWords(decoded))
+}
+
+function scanQuotedStringEnd(text: string, start: number, quote: '"' | "'"): number {
+    let j = start + 1
+    while (j < text.length) {
+        const ch = text[j]
+        if (ch === '\\') {
+            j += 2
+            continue
+        }
+        if (ch === quote) return j
+        j += 1
+    }
+    return -1
+}
+
+function scanEscapedDoubleQuotedEnd(text: string, start: number): number {
+    let j = start + 2
+    while (j < text.length) {
+        const ch = text[j]
+        if (ch === '\\') {
+            let bs = 0
+            while (j + bs < text.length && text[j + bs] === '\\') {
+                bs += 1
+            }
+            if (j + bs < text.length && text[j + bs] === '"') {
+                const mod = bs % 4
+                if (mod === 1) return j + bs
+                if (mod === 3) {
+                    j += bs + 1
+                    continue
+                }
+                return -1
+            }
+            j += bs
+            continue
+        }
+        if (ch === '"') return -1
+        j += 1
+    }
+    return -1
+}
+
+function skipWs(text: string, pos: number): number {
+    let p = pos
+    while (p < text.length) {
+        const code = text.charCodeAt(p)
+        if (code === 32 || code === 9 || code === 10 || code === 13) {
+            p += 1
+        } else {
+            break
+        }
+    }
+    return p
+}
+
+function tryRedactEmbeddedJsonString(rawToken: string, depth: number): string | null {
+    if (depth >= 3) return null
+    if (!rawToken.includes(':') && !rawToken.includes('=') && !rawToken.includes('PRIVATE KEY')) {
+        return null
+    }
+    try {
+        const parsed = JSON.parse(rawToken)
+        if (typeof parsed !== 'string') return null
+        const redacted = redactMirrorSecretsDepth(parsed, depth + 1)
+        if (redacted === parsed) return null
+        return JSON.stringify(redacted)
+    } catch {
+        return null
+    }
+}
+
+function redactQuotedKeyValues(text: string, depth: number): string {
+    const out: string[] = []
+    let i = 0
+    let noDoubleQuote = false
+    let noSingleQuote = false
+
+    while (i < text.length) {
+        const ch = text[i]
+
+        if ((ch === '"' && !noDoubleQuote) || (ch === "'" && !noSingleQuote)) {
+            const quote = ch as '"' | "'"
+            const endKey = scanQuotedStringEnd(text, i, quote)
+            if (endKey === -1) {
+                if (quote === '"') noDoubleQuote = true
+                else noSingleQuote = true
+                out.push(ch)
+                i += 1
+                continue
+            }
+
+            const afterKey = skipWs(text, endKey + 1)
+            if (afterKey < text.length && text[afterKey] === ':') {
+                const valStart = skipWs(text, afterKey + 1)
+                if (valStart < text.length && text[valStart] === quote) {
+                    const endVal = scanQuotedStringEnd(text, valStart, quote)
+                    if (endVal !== -1) {
+                        const rawKey = text.slice(i + 1, endKey)
+                        if (isSensitiveQuotedKey(rawKey)) {
+                            out.push(text.slice(i, valStart + 1), '[已脱敏]', quote)
+                            i = endVal + 1
+                            continue
+                        }
+                        if (quote === '"') {
+                            const embedded = tryRedactEmbeddedJsonString(text.slice(valStart, endVal + 1), depth)
+                            if (embedded !== null) {
+                                out.push(text.slice(i, valStart), embedded)
+                                i = endVal + 1
+                                continue
+                            }
+                        }
+                        out.push(text.slice(i, endVal + 1))
+                        i = endVal + 1
+                        continue
+                    }
+                }
+            }
+
+            if (quote === '"') {
+                const embedded = tryRedactEmbeddedJsonString(text.slice(i, endKey + 1), depth)
+                if (embedded !== null) {
+                    out.push(embedded)
+                    i = endKey + 1
+                    continue
+                }
+            }
+            out.push(text.slice(i, endKey + 1))
+            i = endKey + 1
+            continue
+        }
+
+        if (ch === '\\' && i + 1 < text.length && text[i + 1] === '"') {
+            const endKey = scanEscapedDoubleQuotedEnd(text, i)
+            if (endKey !== -1) {
+                const afterKey = skipWs(text, endKey + 1)
+                if (afterKey < text.length && text[afterKey] === ':') {
+                    const valStart = skipWs(text, afterKey + 1)
+                    if (valStart + 1 < text.length && text[valStart] === '\\' && text[valStart + 1] === '"') {
+                        const endVal = scanEscapedDoubleQuotedEnd(text, valStart)
+                        if (endVal !== -1) {
+                            const rawKey = text.slice(i + 2, endKey - 1)
+                            if (isSensitiveQuotedKey(rawKey)) {
+                                out.push(text.slice(i, valStart + 2), '[已脱敏]\\"')
+                                i = endVal + 1
+                                continue
+                            }
+                            out.push(text.slice(i, endVal + 1))
+                            i = endVal + 1
+                            continue
+                        }
+                    }
+                }
+                out.push(text.slice(i, endKey + 1))
+                i = endKey + 1
+                continue
+            }
+        }
+
+        out.push(ch)
+        i += 1
+    }
+
+    return out.join('')
+}
+
+function redactMirrorSecretsDepth(text: string, depth: number): string {
+    const quotedRedacted = redactQuotedKeyValues(text, depth)
+    return quotedRedacted
         .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[已脱敏]')
         .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, '$1[已脱敏]')
         .replace(/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g, '[已脱敏]')
@@ -140,24 +351,13 @@ export function redactMirrorSecrets(text: string): string {
         .replace(/\bxai-[A-Za-z0-9_-]{16,}\b/g, '[已脱敏]')
         .replace(/\bAIza[0-9A-Za-z_-]{20,}\b/g, '[已脱敏]')
         .replace(
-            /("((?:[^"\\]|\\.)*)"\s*:\s*")((?:[^"\\]|\\.)*)(")/g,
-            (match, prefix: string, rawKey: string, _val: string, suffix: string) =>
-                isSensitiveQuotedKey(rawKey) ? `${prefix}[已脱敏]${suffix}` : match
-        )
-        .replace(
-            /('((?:[^'\\]|\\.)*)'\s*:\s*')((?:[^'\\]|\\.)*)(')/g,
-            (match, prefix: string, rawKey: string, _val: string, suffix: string) =>
-                isSensitiveQuotedKey(rawKey) ? `${prefix}[已脱敏]${suffix}` : match
-        )
-        .replace(
-            /(\\"((?:[^"\\]|\\(?!"))*)\\"\s*:\s*\\")((?:[^"\\]|\\(?!"))*)(\\")/g,
-            (match, prefix: string, rawKey: string, _val: string, suffix: string) =>
-                isSensitiveQuotedKey(rawKey) ? `${prefix}[已脱敏]${suffix}` : match
-        )
-        .replace(
             /\b((?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|session[_-]?token|client[_-]?secret|private[_-]?key|password|passwd|secret|token|authorization|cookie)\s*[:=]\s*)(["']?)[^\s"',;]{4,}\2/gi,
             '$1[已脱敏]'
         )
+}
+
+export function redactMirrorSecrets(text: string): string {
+    return redactMirrorSecretsDepth(text, 0)
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {

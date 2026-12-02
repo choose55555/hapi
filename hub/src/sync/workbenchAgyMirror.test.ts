@@ -390,16 +390,32 @@ describe('WorkbenchAgyMirror discovery, state accuracy, and transcript folding',
         expect(redactMirrorSecrets('{"\\u0074oken": "unicode_secret_999", "\\u0061pi_key": "unicode_key_888"}')).toBe(
             '{"\\u0074oken": "[已脱敏]", "\\u0061pi_key": "[已脱敏]"}'
         )
+        expect(redactMirrorSecrets('{"\\u{74}oken": "brace_unicode_secret", "\\x73ecret": "hex_secret_555"}')).toBe(
+            '{"\\u{74}oken": "[已脱敏]", "\\x73ecret": "[已脱敏]"}'
+        )
         expect(redactMirrorSecrets("{'\\u0073ecret': 'single_quoted_777'}")).toBe("{'\\u0073ecret': '[已脱敏]'}")
         expect(redactMirrorSecrets('{"payload": "{\\"\\\\u0074oken\\":\\"nested_unicode_666\\"}"}')).toBe(
             '{"payload": "{\\"\\\\u0074oken\\":\\"[已脱敏]\\"}"}'
         )
-        expect(redactMirrorSecrets('{"\\u006eame": "visible_non_secret", "total_tokens": 12000}')).toBe(
-            '{"\\u006eame": "visible_non_secret", "total_tokens": 12000}'
+        expect(redactMirrorSecrets('{"payload": "{\\"\\\\u0074oken\\":\\"part1\\\\\\"part2_secret\\"}"}')).toBe(
+            '{"payload": "{\\"\\\\u0074oken\\":\\"[已脱敏]\\"}"}'
         )
+        expect(redactMirrorSecrets('log {\\"\\\\u0074oken\\":\\"raw1\\\\\\"raw2_leak\\"}')).toBe(
+            'log {\\"\\\\u0074oken\\":\\"[已脱敏]\\"}'
+        )
+        expect(
+            redactMirrorSecrets('{"\\u006eame": "visible_non_secret", "tokenizer": "cl100k_base", "total_tokens": 12000}')
+        ).toBe('{"\\u006eame": "visible_non_secret", "tokenizer": "cl100k_base", "total_tokens": 12000}')
         expect(
             redactMirrorSecrets('-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEF\n-----END PRIVATE KEY-----')
         ).toBe('[已脱敏]')
+
+        const adversarial = '\\"'.repeat(15_000) + ' {"\\u0074oken": "tail_secret_123"}'
+        const startedAt = Date.now()
+        const adversarialOut = redactMirrorSecrets(adversarial)
+        expect(Date.now() - startedAt).toBeLessThan(500)
+        expect(adversarialOut).toContain('"[已脱敏]"')
+        expect(adversarialOut).not.toContain('tail_secret_123')
     })
 })
 
