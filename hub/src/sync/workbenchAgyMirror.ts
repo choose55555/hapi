@@ -101,6 +101,35 @@ export const workbenchAgyMirrorReadOnlyMiddleware: MiddlewareHandler<WebAppEnv> 
     await next()
 }
 
+const SENSITIVE_KEY_RE =
+    /(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|session[_-]?token|client[_-]?secret|private[_-]?key|password|passwd|secret|token|authorization|cookie)/i
+
+function decodeQuotedKeyEscapes(rawKey: string): string {
+    let decoded = rawKey
+    for (let pass = 0; pass < 2; pass += 1) {
+        const next = decoded
+            .replace(/\\\\/g, '\\')
+            .replace(/\\(["'/])/g, '$1')
+            .replace(/\\u\{([0-9a-fA-F]{1,6})\}/g, (match, hex: string) => {
+                const cp = Number.parseInt(hex, 16)
+                return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : match
+            })
+            .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex: string) =>
+                String.fromCharCode(Number.parseInt(hex, 16))
+            )
+            .replace(/\\x([0-9a-fA-F]{2})/g, (_, hex: string) =>
+                String.fromCharCode(Number.parseInt(hex, 16))
+            )
+        if (next === decoded) break
+        decoded = next
+    }
+    return decoded
+}
+
+function isSensitiveQuotedKey(rawKey: string): boolean {
+    return SENSITIVE_KEY_RE.test(rawKey) || SENSITIVE_KEY_RE.test(decodeQuotedKeyEscapes(rawKey))
+}
+
 export function redactMirrorSecrets(text: string): string {
     return text
         .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[已脱敏]')
@@ -111,12 +140,19 @@ export function redactMirrorSecrets(text: string): string {
         .replace(/\bxai-[A-Za-z0-9_-]{16,}\b/g, '[已脱敏]')
         .replace(/\bAIza[0-9A-Za-z_-]{20,}\b/g, '[已脱敏]')
         .replace(
-            /("(?:[^"\\]*(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|session[_-]?token|client[_-]?secret|private[_-]?key|password|passwd|secret|token|authorization|cookie)[^"\\]*)"\s*:\s*")([^"\\]*(?:\\.[^"\\]*)*)(")/gi,
-            '$1[已脱敏]$3'
+            /("((?:[^"\\]|\\.)*)"\s*:\s*")((?:[^"\\]|\\.)*)(")/g,
+            (match, prefix: string, rawKey: string, _val: string, suffix: string) =>
+                isSensitiveQuotedKey(rawKey) ? `${prefix}[已脱敏]${suffix}` : match
         )
         .replace(
-            /('(?:[^'\\]*(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|session[_-]?token|client[_-]?secret|private[_-]?key|password|passwd|secret|token|authorization|cookie)[^'\\]*)'\s*:\s*')([^'\\]*(?:\\.[^'\\]*)*)(')/gi,
-            '$1[已脱敏]$3'
+            /('((?:[^'\\]|\\.)*)'\s*:\s*')((?:[^'\\]|\\.)*)(')/g,
+            (match, prefix: string, rawKey: string, _val: string, suffix: string) =>
+                isSensitiveQuotedKey(rawKey) ? `${prefix}[已脱敏]${suffix}` : match
+        )
+        .replace(
+            /(\\"((?:[^"\\]|\\(?!"))*)\\"\s*:\s*\\")((?:[^"\\]|\\(?!"))*)(\\")/g,
+            (match, prefix: string, rawKey: string, _val: string, suffix: string) =>
+                isSensitiveQuotedKey(rawKey) ? `${prefix}[已脱敏]${suffix}` : match
         )
         .replace(
             /\b((?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|session[_-]?token|client[_-]?secret|private[_-]?key|password|passwd|secret|token|authorization|cookie)\s*[:=]\s*)(["']?)[^\s"',;]{4,}\2/gi,

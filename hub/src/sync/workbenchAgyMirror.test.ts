@@ -387,6 +387,19 @@ describe('WorkbenchAgyMirror discovery, state accuracy, and transcript folding',
         expect(textBlock?.text).not.toContain('plain_json_secret_12345')
         expect(redactMirrorSecrets('sk-abcdefghijklmnop1234')).toBe('[已脱敏]')
         expect(redactMirrorSecrets('{"password": "my_secret_pw_val"}')).toBe('{"password": "[已脱敏]"}')
+        expect(redactMirrorSecrets('{"\\u0074oken": "unicode_secret_999", "\\u0061pi_key": "unicode_key_888"}')).toBe(
+            '{"\\u0074oken": "[已脱敏]", "\\u0061pi_key": "[已脱敏]"}'
+        )
+        expect(redactMirrorSecrets("{'\\u0073ecret': 'single_quoted_777'}")).toBe("{'\\u0073ecret': '[已脱敏]'}")
+        expect(redactMirrorSecrets('{"payload": "{\\"\\\\u0074oken\\":\\"nested_unicode_666\\"}"}')).toBe(
+            '{"payload": "{\\"\\\\u0074oken\\":\\"[已脱敏]\\"}"}'
+        )
+        expect(redactMirrorSecrets('{"\\u006eame": "visible_non_secret", "total_tokens": 12000}')).toBe(
+            '{"\\u006eame": "visible_non_secret", "total_tokens": 12000}'
+        )
+        expect(
+            redactMirrorSecrets('-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEF\n-----END PRIVATE KEY-----')
+        ).toBe('[已脱敏]')
     })
 })
 
