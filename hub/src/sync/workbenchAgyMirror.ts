@@ -173,7 +173,7 @@ function isSensitiveWordList(words: string[]): boolean {
 
 function isSensitiveQuotedKey(rawKey: string): boolean {
     const decoded = decodeQuotedKeyEscapes(rawKey)
-    return isSensitiveWordList(splitIdentifierWords(rawKey)) || isSensitiveWordList(splitIdentifierWords(decoded))
+    return isSensitiveWordList(splitIdentifierWords(decoded))
 }
 
 function scanQuotedStringEnd(text: string, start: number, quote: '"' | "'"): number {
@@ -190,7 +190,7 @@ function scanQuotedStringEnd(text: string, start: number, quote: '"' | "'"): num
     return -1
 }
 
-function scanEscapedDoubleQuotedEnd(text: string, start: number): number {
+function scanEscapedDoubleQuotedEnd(text: string, start: number): { end: number; reached: number } {
     let j = start + 2
     while (j < text.length) {
         const ch = text[j]
@@ -201,20 +201,20 @@ function scanEscapedDoubleQuotedEnd(text: string, start: number): number {
             }
             if (j + bs < text.length && text[j + bs] === '"') {
                 const mod = bs % 4
-                if (mod === 1) return j + bs
+                if (mod === 1) return { end: j + bs, reached: j + bs }
                 if (mod === 3) {
                     j += bs + 1
                     continue
                 }
-                return -1
+                return { end: -1, reached: j + bs }
             }
             j += bs
             continue
         }
-        if (ch === '"') return -1
+        if (ch === '"') return { end: -1, reached: j }
         j += 1
     }
-    return -1
+    return { end: -1, reached: text.length }
 }
 
 function skipWs(text: string, pos: number): number {
@@ -232,7 +232,12 @@ function skipWs(text: string, pos: number): number {
 
 function tryRedactEmbeddedJsonString(rawToken: string, depth: number): string | null {
     if (depth >= 3) return null
-    if (!rawToken.includes(':') && !rawToken.includes('=') && !rawToken.includes('PRIVATE KEY')) {
+    if (
+        !rawToken.includes(':')
+        && !rawToken.includes('=')
+        && !rawToken.includes('\\u')
+        && !rawToken.includes('PRIVATE KEY')
+    ) {
         return null
     }
     try {
@@ -251,6 +256,7 @@ function redactQuotedKeyValues(text: string, depth: number): string {
     let i = 0
     let noDoubleQuote = false
     let noSingleQuote = false
+    let escapedNoCloseUntil = -1
 
     while (i < text.length) {
         const ch = text[i]
@@ -306,31 +312,56 @@ function redactQuotedKeyValues(text: string, depth: number): string {
             continue
         }
 
-        if (ch === '\\' && i + 1 < text.length && text[i + 1] === '"') {
-            const endKey = scanEscapedDoubleQuotedEnd(text, i)
-            if (endKey !== -1) {
-                const afterKey = skipWs(text, endKey + 1)
-                if (afterKey < text.length && text[afterKey] === ':') {
-                    const valStart = skipWs(text, afterKey + 1)
-                    if (valStart + 1 < text.length && text[valStart] === '\\' && text[valStart + 1] === '"') {
-                        const endVal = scanEscapedDoubleQuotedEnd(text, valStart)
-                        if (endVal !== -1) {
-                            const rawKey = text.slice(i + 2, endKey - 1)
-                            if (isSensitiveQuotedKey(rawKey)) {
-                                out.push(text.slice(i, valStart + 2), '[已脱敏]\\"')
-                                i = endVal + 1
-                                continue
+        if (ch === '\\') {
+            let bs = 0
+            while (i + bs < text.length && text[i + bs] === '\\') {
+                bs += 1
+            }
+            if (bs % 4 === 1 && i + bs < text.length && text[i + bs] === '"') {
+                const startQuote = i + bs - 1
+                if (startQuote >= escapedNoCloseUntil) {
+                    const keyScan = scanEscapedDoubleQuotedEnd(text, startQuote)
+                    if (keyScan.end !== -1) {
+                        const endKey = keyScan.end
+                        const afterKey = skipWs(text, endKey + 1)
+                        if (afterKey < text.length && text[afterKey] === ':') {
+                            const valStart = skipWs(text, afterKey + 1)
+                            if (
+                                valStart + 1 < text.length
+                                && text[valStart] === '\\'
+                                && text[valStart + 1] === '"'
+                                && valStart >= escapedNoCloseUntil
+                            ) {
+                                const valScan = scanEscapedDoubleQuotedEnd(text, valStart)
+                                if (valScan.end !== -1) {
+                                    const endVal = valScan.end
+                                    const rawKey = text.slice(startQuote + 2, endKey - 1)
+                                    if (isSensitiveQuotedKey(rawKey)) {
+                                        out.push(text.slice(i, valStart + 2), '[已脱敏]\\"')
+                                        i = endVal + 1
+                                        continue
+                                    }
+                                    out.push(text.slice(i, endVal + 1))
+                                    i = endVal + 1
+                                    continue
+                                }
+                                if (valScan.reached > escapedNoCloseUntil) {
+                                    escapedNoCloseUntil = valScan.reached
+                                }
                             }
-                            out.push(text.slice(i, endVal + 1))
-                            i = endVal + 1
-                            continue
                         }
+                        out.push(text.slice(i, endKey + 1))
+                        i = endKey + 1
+                        continue
+                    }
+                    if (keyScan.reached > escapedNoCloseUntil) {
+                        escapedNoCloseUntil = keyScan.reached
                     }
                 }
-                out.push(text.slice(i, endKey + 1))
-                i = endKey + 1
-                continue
             }
+            out.push(text.slice(i, i + bs))
+            i += bs
+            continue
         }
 
         out.push(ch)

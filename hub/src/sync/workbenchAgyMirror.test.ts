@@ -404,8 +404,11 @@ describe('WorkbenchAgyMirror discovery, state accuracy, and transcript folding',
             'log {\\"\\\\u0074oken\\":\\"[已脱敏]\\"}'
         )
         expect(
-            redactMirrorSecrets('{"\\u006eame": "visible_non_secret", "tokenizer": "cl100k_base", "total_tokens": 12000}')
-        ).toBe('{"\\u006eame": "visible_non_secret", "tokenizer": "cl100k_base", "total_tokens": 12000}')
+            redactMirrorSecrets('{"\\u006eame": "visible_non_secret", "tokenizer": "cl100k_base", "token\\u0069zer": "cl100k_escaped", "total_tokens": 12000}')
+        ).toBe('{"\\u006eame": "visible_non_secret", "tokenizer": "cl100k_base", "token\\u0069zer": "cl100k_escaped", "total_tokens": 12000}')
+        expect(
+            redactMirrorSecrets('{"payload": "{\\"token\\"\\u003a\\"colon_unicode_secret_321\\"}"}')
+        ).toBe('{"payload": "{\\"token\\":\\"[已脱敏]\\"}"}')
         expect(
             redactMirrorSecrets('-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEF\n-----END PRIVATE KEY-----')
         ).toBe('[已脱敏]')
@@ -416,6 +419,12 @@ describe('WorkbenchAgyMirror discovery, state accuracy, and transcript folding',
         expect(Date.now() - startedAt).toBeLessThan(500)
         expect(adversarialOut).toContain('"[已脱敏]"')
         expect(adversarialOut).not.toContain('tail_secret_123')
+
+        const unclosedTripleBs = '\\\\\\"'.repeat(15_000) + ' tail'
+        const startedTripleAt = Date.now()
+        const unclosedOut = redactMirrorSecrets(unclosedTripleBs)
+        expect(Date.now() - startedTripleAt).toBeLessThan(500)
+        expect(unclosedOut).toBe(unclosedTripleBs)
     })
 })
 
