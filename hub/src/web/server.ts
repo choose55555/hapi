@@ -37,6 +37,7 @@ import { createDevicesRoutes } from './routes/devices'
 import { createVoiceRoutes } from './routes/voice'
 import { createHubSettingsRoutes } from './routes/hubSettings'
 import { createWorkGraphRoutes } from './routes/workGraph'
+import { workbenchAgyMirrorReadOnlyMiddleware } from '../sync/workbenchAgyMirror'
 import type { SSEManager } from '../sse/sseManager'
 import type { VisibilityTracker } from '../visibility/visibilityTracker'
 import type { Server as BunServer, ServerWebSocket } from 'bun'
@@ -317,6 +318,7 @@ function createWebApp(options: {
     app.route('/api', createBindRoutes(options.jwtSecret, options.store))
 
     app.use('/api/*', createAuthMiddleware(options.jwtSecret, () => configuration.workbenchCredential))
+    app.use('/api/*', workbenchAgyMirrorReadOnlyMiddleware)
     if (configuration.workbenchCredential) {
         app.route('/api', createWorkbenchCredentialRoutes(configuration.workbenchCredential))
     }

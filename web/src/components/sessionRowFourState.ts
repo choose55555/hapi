@@ -5,6 +5,8 @@ export type SessionRowStatusInput = {
     pendingRequestsCount?: number | null
     lastError?: { message?: string | null } | null
     lifecycleState?: string | null
+    readOnlyMirror?: boolean | null
+    mirrorStatusNote?: string | null
     inRunningSection: boolean
 }
 
@@ -32,12 +34,15 @@ export function sessionRowStatus(input: SessionRowStatusInput): SessionRowStatus
     let titleStatus: string | null = null
     let tone: SessionRowStatus['tone'] = null
     let errorTitle: string | undefined
+    const isMirror = input.readOnlyMirror === true
     if (!input.inRunningSection) {
         if (isWaiting) {
-            titleStatus = pending > 1 ? `等待 ${pending}` : '等待'
+            titleStatus = isMirror
+                ? (pending > 1 ? `等你拍板 ${pending}` : '等你拍板')
+                : (pending > 1 ? `等待 ${pending}` : '等待')
             tone = 'warning'
         } else if (isBusy) {
-            titleStatus = isRunning ? '运行' : '后台任务'
+            titleStatus = isRunning ? (isMirror ? '运行中' : '运行') : '后台任务'
             tone = isRunning ? 'success' : 'hint'
         } else if (hasError) {
             titleStatus = '出错'
@@ -45,6 +50,10 @@ export function sessionRowStatus(input: SessionRowStatusInput): SessionRowStatus
             errorTitle = input.lastError?.message ?? undefined
         } else if (input.active) {
             titleStatus = '空闲'
+            tone = 'hint'
+        } else if (isMirror) {
+            titleStatus = input.mirrorStatusNote?.trim()
+                || (input.lifecycleState === 'stale' ? '状态不可确认（离线或过期）' : '已离线')
             tone = 'hint'
         } else {
             titleStatus = isArchived ? '已归档' : '离线'
@@ -80,7 +89,7 @@ export function sessionRowVisibleText(
     }
     if (input.urgentAttention || status.isWaiting) {
         return {
-            text: status.isWaiting ? status.titleStatus : '等待',
+            text: status.isWaiting ? status.titleStatus : (input.readOnlyMirror ? '等你拍板' : '等待'),
             showTrailingPendingCount: false
         }
     }

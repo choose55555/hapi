@@ -161,6 +161,8 @@ export function SessionHeader(props: {
     const queryClient = useQueryClient()
     const { addToast } = useToast()
     const { session, api, onSessionDeleted, onSessionReopened } = props
+    const isReadOnlyMirror =
+        session.metadata?.readOnlyMirror === true || session.id.startsWith('agy-mirror:')
     const title = useMemo(() => getSessionTitle(session), [session])
     const projectPath = getSessionProjectPath(session.metadata)
     const projectLabel = projectPath ? getSessionProjectLabel(projectPath) : null
@@ -402,8 +404,18 @@ export function SessionHeader(props: {
 
                     {/* Session info - two lines: title and path */}
                     <div className="min-w-0 flex-1">
-                        <div className="truncate font-semibold">
-                            {title}
+                        <div className="flex min-w-0 items-center gap-1.5">
+                            <div className="min-w-0 truncate font-semibold">
+                                {title}
+                            </div>
+                            {isReadOnlyMirror ? (
+                                <span
+                                    data-testid="session-header-readonly-badge"
+                                    className="shrink-0 rounded border border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-1.5 py-0.5 text-[10px] font-medium leading-none text-[var(--app-hint)]"
+                                >
+                                    只读镜像
+                                </span>
+                            ) : null}
                         </div>
                         {showMobileMetadata ? (
                             <div className="flex min-w-0 flex-nowrap items-center gap-2 overflow-hidden text-xs text-[var(--app-hint)] sm:hidden">
@@ -509,22 +521,25 @@ export function SessionHeader(props: {
                         </button>
                     ) : null}
 
-                    <button
-                        type="button"
-                        onClick={handleMenuToggle}
-                        onPointerDown={(e) => e.stopPropagation()}
-                        ref={menuAnchorRef}
-                        aria-haspopup="menu"
-                        aria-expanded={menuOpen}
-                        aria-controls={menuOpen ? menuId : undefined}
-                        className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--app-hint)] transition-colors hover:bg-[var(--app-secondary-bg)] hover:text-[var(--app-fg)]"
-                        title={t('session.more')}
-                    >
-                        <MoreVerticalIcon />
-                    </button>
+                    {!isReadOnlyMirror ? (
+                        <button
+                            type="button"
+                            onClick={handleMenuToggle}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            ref={menuAnchorRef}
+                            aria-haspopup="menu"
+                            aria-expanded={menuOpen}
+                            aria-controls={menuOpen ? menuId : undefined}
+                            className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--app-hint)] transition-colors hover:bg-[var(--app-secondary-bg)] hover:text-[var(--app-fg)]"
+                            title={t('session.more')}
+                        >
+                            <MoreVerticalIcon />
+                        </button>
+                    ) : null}
                 </div>
             </div>
 
+            {!isReadOnlyMirror ? (
             <SessionActionMenu
                 isOpen={menuOpen}
                 onClose={() => setMenuOpen(false)}
@@ -547,6 +562,7 @@ export function SessionHeader(props: {
                 anchorPoint={menuAnchorPoint}
                 menuId={menuId}
             />
+            ) : null}
 
             {reopenError ? (
                 <ConfirmDialog

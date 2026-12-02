@@ -72,6 +72,10 @@ export type SessionSummaryMetadata = {
     conversationHistory?: ConversationHistoryCapabilities
     /** Loopback MCP URL when session CLI happy server is running (#956). */
     hapiMcpUrl?: string
+    /** True for local workbench read-only mirror rows (Phase 1 Antigravity mirror). */
+    readOnlyMirror?: boolean
+    /** Honest status explanation when a mirror is offline or unconfirmable. */
+    mirrorStatusNote?: string
 }
 
 export type SessionSummary = {
@@ -244,7 +248,9 @@ export function toSessionSummaryMetadata(metadata: Metadata | null | undefined):
         agentSessionId: getSummaryAgentSessionId(metadata),
         lifecycleState: metadata.lifecycleState,
         conversationHistory: metadata.capabilities?.conversationHistory,
-        hapiMcpUrl: metadata.hapiMcpUrl ?? undefined
+        hapiMcpUrl: metadata.hapiMcpUrl ?? undefined,
+        ...(metadata.readOnlyMirror ? { readOnlyMirror: true } : {}),
+        ...(metadata.mirrorStatusNote ? { mirrorStatusNote: metadata.mirrorStatusNote } : {})
     }
 }
 

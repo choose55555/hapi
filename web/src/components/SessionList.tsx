@@ -92,7 +92,7 @@ import {
     compareDescWithKeyTiebreak,
     compareSessionsByOrderKeyDesc
 } from '@hapi/protocol'
-import { createSessionComparator, filterSessionsByStatus, getSessionSortKey } from '@/lib/sessionListOrder'
+import { createSessionComparator, filterSessionsByStatus, getSessionSortKey, isSessionWaitingForDecision } from '@/lib/sessionListOrder'
 import { classifySessionAttention, sessionIsUnread } from '@/lib/sessionAttention'
 import {
     getSessionLastSeenAt,
@@ -158,6 +158,7 @@ type SessionGroup = {
     machineId: string | null
     sessions: SessionSummary[]
     latestOrderAt: number
+    hasWaitingSession: boolean
     hasActiveSession: boolean
     hasPinnedSession: boolean
 }
@@ -165,8 +166,8 @@ type SessionGroup = {
 const MIN_CONTENT_SEARCH_QUERY_LENGTH = 2
 
 const RUNNING_BUCKETS = [
-    { key: 'working', labelKey: 'session.item.running', colorClass: 'text-[var(--app-badge-success-text)]', pulse: true },
     { key: 'pending', labelKey: 'session.item.pending', colorClass: 'text-[var(--app-badge-warning-text)]', pulse: true },
+    { key: 'working', labelKey: 'session.item.running', colorClass: 'text-[var(--app-badge-success-text)]', pulse: true },
     { key: 'active', labelKey: 'session.item.active', colorClass: 'text-[var(--app-hint)]', pulse: false },
     // tiann/hapi#1820: connected, but the hub has seen nothing except
     // keepalives for the configured window. Split out so a fleet of zombies
@@ -581,6 +582,7 @@ export function groupSessionsByDirectory(
                 (max, s) => Math.max(max, getSessionSortKey(s, order.sort)),
                 -Infinity
             )
+            const hasWaitingSession = group.sessions.some(isSessionWaitingForDecision)
             const hasActiveSession = group.sessions.some(s => s.active)
             const hasPinnedSession = group.sessions.some(s => s.pinned)
             const displayName = getSessionProjectLabel(group.directory)
@@ -592,6 +594,7 @@ export function groupSessionsByDirectory(
                 machineId: group.machineId,
                 sessions: sortedSessions,
                 latestOrderAt,
+                hasWaitingSession,
                 hasActiveSession,
                 hasPinnedSession
             }
@@ -599,6 +602,9 @@ export function groupSessionsByDirectory(
         .sort((a, b) => {
             if (a.hasPinnedSession !== b.hasPinnedSession) {
                 return a.hasPinnedSession ? -1 : 1
+            }
+            if (order.activeFirst && a.hasWaitingSession !== b.hasWaitingSession) {
+                return a.hasWaitingSession ? -1 : 1
             }
             if (order.activeFirst && a.hasActiveSession !== b.hasActiveSession) {
                 return a.hasActiveSession ? -1 : 1
@@ -2857,7 +2863,7 @@ export function SessionList(props: {
                     onToggle: () => setRunningSectionCollapsed((value) => !value),
                     pulse: true,
                     count: runningSessionTotal,
-                    bucketKeys: ['working', 'pending'],
+                    bucketKeys: ['pending', 'working'],
                 })}
                 {renderPinnedSection({
                     sectionKey: 'active-section',

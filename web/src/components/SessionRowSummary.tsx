@@ -158,6 +158,8 @@ export function SessionRowSummary(props: {
 
     // Presence lives on the agent icon (pulsing while a turn or background
     // work runs) instead of dimming disconnected rows or adding spinners.
+    const isReadOnlyMirror = s.metadata?.readOnlyMirror === true || s.id.startsWith('agy-mirror:')
+    const isAgyFlavor = s.metadata?.flavor === 'agy'
     const rowStatus = sessionRowStatus({
         active: s.active,
         thinking: s.thinking,
@@ -165,6 +167,8 @@ export function SessionRowSummary(props: {
         pendingRequestsCount: s.pendingRequestsCount,
         lastError: s.lastError,
         lifecycleState: s.metadata?.lifecycleState,
+        readOnlyMirror: isReadOnlyMirror,
+        mirrorStatusNote: s.metadata?.mirrorStatusNote,
         inRunningSection
     })
     const visible = sessionRowVisibleText({
@@ -174,6 +178,8 @@ export function SessionRowSummary(props: {
         pendingRequestsCount: s.pendingRequestsCount,
         lastError: s.lastError,
         lifecycleState: s.metadata?.lifecycleState,
+        readOnlyMirror: isReadOnlyMirror,
+        mirrorStatusNote: s.metadata?.mirrorStatusNote,
         inRunningSection,
         urgentAttention
     })
@@ -221,6 +227,22 @@ export function SessionRowSummary(props: {
                         >
                             {sessionName}
                         </div>
+                        {isAgyFlavor ? (
+                            <span
+                                data-testid="session-agy-badge"
+                                className="shrink-0 rounded bg-[var(--app-secondary-bg)] px-1 py-0.5 text-[10px] font-medium leading-none text-[var(--app-hint)]"
+                            >
+                                AGY
+                            </span>
+                        ) : null}
+                        {isReadOnlyMirror ? (
+                            <span
+                                data-testid="session-readonly-badge"
+                                className="shrink-0 rounded border border-[var(--app-border)] px-1 py-0.5 text-[10px] font-medium leading-none text-[var(--app-hint)]"
+                            >
+                                只读
+                            </span>
+                        ) : null}
                         {isUnread ? (
                             <span id={nestedTooltips ? attentionId : undefined} className="sr-only">
                                 {attentionLabel}

@@ -1,4 +1,5 @@
 import { workbenchSpawnMiddleware } from '../../sync/workbench'
+import { workbenchAgyMirrorReadOnlyMiddleware } from '../../sync/workbenchAgyMirror'
 import { compareSessionSummaries } from '@hapi/protocol'
 import {
     SessionReadStateRequestSchema,
@@ -86,6 +87,7 @@ function estimateBase64Bytes(base64: string): number {
 export function createSessionsRoutes(getSyncEngine: () => SyncEngine | null): Hono<WebAppEnv> {
     const app = new Hono<WebAppEnv>()
     app.use('*', workbenchSpawnMiddleware)
+    app.use('*', workbenchAgyMirrorReadOnlyMiddleware)
 
     app.get('/sessions', (c) => {
         const engine = requireSyncEngine(c, getSyncEngine)

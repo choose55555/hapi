@@ -4,6 +4,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import { PermissionRequestNotFoundError } from '../../sync/rpcGateway'
 import type { SyncEngine } from '../../sync/syncEngine'
+import { workbenchAgyMirrorReadOnlyMiddleware } from '../../sync/workbenchAgyMirror'
 import type { WebAppEnv } from '../middleware/auth'
 import { requireSessionFromParam, requireSyncEngine } from './guards'
 
@@ -29,6 +30,7 @@ const denyBodySchema = z.object({
 
 export function createPermissionsRoutes(getSyncEngine: () => SyncEngine | null): Hono<WebAppEnv> {
     const app = new Hono<WebAppEnv>()
+    app.use('*', workbenchAgyMirrorReadOnlyMiddleware)
 
     app.post('/sessions/:id/permissions/:requestId/approve', async (c) => {
         const engine = requireSyncEngine(c, getSyncEngine)

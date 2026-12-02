@@ -727,14 +727,16 @@ function SessionChatInner(props: SessionChatProps) {
         props.messages.length,
         props.cursorChatOnDisk
     )
-    const terminalSupported = isRemoteTerminalSupported(props.session.metadata)
+    const isReadOnlyMirror =
+        props.session.metadata?.readOnlyMirror === true || props.session.id.startsWith('agy-mirror:')
+    const terminalSupported = !isReadOnlyMirror && isRemoteTerminalSupported(props.session.metadata)
     // Offer the agent terminal only for an ACTIVE PTY session: a 'remote'/SDK
     // session has no agent PTY, and an archived/inactive one has no live PTY (and
     // no buffer once the runner exits), so its terminal would just be an empty,
     // misleadingly "connected" view. Matches the composer terminal button, which
     // is likewise gated on `session.active`.
     const canViewAgentTerminal =
-        props.session.metadata?.startingMode === 'pty' && props.session.active
+        !isReadOnlyMirror && props.session.metadata?.startingMode === 'pty' && props.session.active
     const normalizedCacheRef = useRef<Map<string, { source: DecryptedMessage; normalized: NormalizedMessage | null }>>(new Map())
     const focusComposerRef = useRef<(() => void) | null>(null)
     const blocksByIdRef = useRef<Map<string, ChatBlock>>(new Map())
@@ -2027,7 +2029,7 @@ function SessionChatInner(props: SessionChatProps) {
                 session={props.session}
                 serviceTier={effectiveCodexServiceTier}
                 onBack={props.onBack}
-                onToggleFiles={props.session.metadata?.path ? handleToggleFiles : undefined}
+                onToggleFiles={!isReadOnlyMirror && props.session.metadata?.path ? handleToggleFiles : undefined}
                 filesActive={false}
                 onToggleOutline={handleToggleOutline}
                 outlineActive={outlineOpen}
@@ -2035,7 +2037,7 @@ function SessionChatInner(props: SessionChatProps) {
                 terminalActive={terminalVisible}
                 api={props.api}
                 titleSuggestionAvailable={props.titleSuggestionAvailable}
-                canReopen={inactiveCanResume}
+                canReopen={isReadOnlyMirror ? false : inactiveCanResume}
                 reopenDisabledReason={props.reopenDisabledReason}
                 reopenHint={props.reopenHint}
                 onSessionDeleted={props.onBack}
@@ -2062,7 +2064,7 @@ function SessionChatInner(props: SessionChatProps) {
                 <TeamPanel teamState={props.session.teamState} />
             )}
 
-            {sessionInactive ? (
+            {sessionInactive && !isReadOnlyMirror ? (
                 <div className="mx-auto w-full max-w-content bg-[var(--app-subtle-bg)] p-3 text-center text-sm text-[var(--app-hint)]">
                     {inactiveCanResume
                         ? t('session.inactive.autoResume')
@@ -2073,7 +2075,7 @@ function SessionChatInner(props: SessionChatProps) {
             <AssistantRuntimeProvider runtime={runtime}>
                 <ShareSeedConsumer sessionId={props.session.id} sessionActive={props.session.active} />
                 <AbortRestoreConsumer messages={normalizedMessages} onAbortRestore={props.onAbortRestore ?? (() => {})} />
-                <DragDropZone disabled={(!props.session.active && !inactiveCanResume) || props.isSending || pendingSchedule != null || isScratchlistParking}>
+                <DragDropZone disabled={isReadOnlyMirror || (!props.session.active && !inactiveCanResume) || props.isSending || pendingSchedule != null || isScratchlistParking}>
                     <div className="relative flex min-h-0 flex-1 flex-col">
                         {canViewAgentTerminal && (
                             // SessionChatInner is keyed by session.id, so switching sessions remounts this subtree.
@@ -2096,15 +2098,15 @@ function SessionChatInner(props: SessionChatProps) {
                         serviceTier={effectiveCodexServiceTier}
                         sessionId={props.session.id}
                         metadata={props.session.metadata}
-                        disabled={sessionInactive}
-                        allowInactiveFork={sessionInactive && props.session.metadata?.flavor === 'codex'
+                        disabled={sessionInactive || isReadOnlyMirror}
+                        allowInactiveFork={!isReadOnlyMirror && sessionInactive && props.session.metadata?.flavor === 'codex'
                             && Boolean(props.session.metadata?.codexSessionId && props.session.metadata?.machineId)}
                         onRefresh={props.onRefresh}
-                        onRetryMessage={props.onRetryMessage}
+                        onRetryMessage={isReadOnlyMirror ? undefined : props.onRetryMessage}
                         onContinuePlan={() => focusComposerRef.current?.()}
                         historyActionPending={historyActionPending}
-                        onForkConversation={controlledByUser && !sessionInactive ? undefined : onForkConversation}
-                        onRewindConversation={controlledByUser ? undefined : onRewindConversation}
+                        onForkConversation={isReadOnlyMirror || (controlledByUser && !sessionInactive) ? undefined : onForkConversation}
+                        onRewindConversation={isReadOnlyMirror || controlledByUser ? undefined : onRewindConversation}
                         isLatestCompletedBoundary={isLatestCompletedBoundary}
                         onViewModeChange={props.onViewModeChange}
                         onJumpToTail={props.onJumpToTail}
@@ -2135,6 +2137,21 @@ function SessionChatInner(props: SessionChatProps) {
                     />
                     </div>
 
+                    {isReadOnlyMirror ? (
+                        <div
+                            data-testid="readonly-mirror-footer"
+                            className="border-t border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-3 py-2.5 text-xs text-[var(--app-hint)]"
+                        >
+                            <div className="mx-auto flex w-full max-w-content flex-col gap-0.5">
+                                <div className="font-medium text-[var(--app-fg)]">
+                                    本机 Antigravity 只读镜像 · 一期仅支持查看，不支持从手机发送消息、审批权限或控制终端。
+                                </div>
+                                {props.session.metadata?.mirrorStatusNote ? (
+                                    <div>当前状态：{props.session.metadata.mirrorStatusNote}</div>
+                                ) : null}
+                            </div>
+                        </div>
+                    ) : (
                     <div className={outlineOpen ? 'max-sm:hidden' : undefined}>
                         {codexCollaborationModeSupported && codexModelsState.error ? (
                             <div className="px-3 pb-2">
@@ -2404,6 +2421,7 @@ function SessionChatInner(props: SessionChatProps) {
                         pendingSendIntentRef={pendingSendIntentRef}
                         />
                     </div>
+                    )}
                     </div>
                 </DragDropZone>
             </AssistantRuntimeProvider>

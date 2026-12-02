@@ -204,7 +204,11 @@ export const MetadataSchema = z.object({
     // field stores only modelId (shared across all flavors); this preserves
     // the provider so web can resolve the exact model when two providers
     // share a modelId.
-    piSelectedModel: z.object({ provider: z.string(), modelId: z.string() }).nullable().optional()
+    piSelectedModel: z.object({ provider: z.string(), modelId: z.string() }).nullable().optional(),
+    // Workbench local read-only mirror marker (e.g. Antigravity Phase 1 mirror).
+    readOnlyMirror: z.boolean().optional(),
+    // Honest Chinese status note for read-only mirrors (e.g. offline/stale).
+    mirrorStatusNote: z.string().optional()
 })
 
 export type Metadata = z.infer<typeof MetadataSchema>

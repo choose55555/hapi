@@ -1,4 +1,5 @@
 import { workbenchNoShell, WORKBENCH_NO_SHELL_MESSAGE } from '../../sync/workbenchShell'
+import { isAgyMirrorSessionId, WORKBENCH_READONLY_MIRROR_MESSAGE } from '../../sync/workbenchAgyMirror'
 import { TerminalOpenPayloadSchema } from '@hapi/protocol'
 import { z } from 'zod'
 import type { TerminalRegistry, TerminalRegistryEntry } from '../terminalRegistry'
@@ -96,6 +97,10 @@ export function registerTerminalHandlers(socket: SocketWithData, deps: TerminalH
             emitTerminalError(terminalId, WORKBENCH_NO_SHELL_MESSAGE)
             return
         }
+        if (isAgyMirrorSessionId(sessionId)) {
+            emitTerminalError(terminalId, WORKBENCH_READONLY_MIRROR_MESSAGE)
+            return
+        }
         const session = getSession(sessionId)
         if (!namespace || !session || session.namespace !== namespace || !session.active) {
             emitTerminalError(terminalId, 'Session is inactive or unavailable.')
@@ -171,6 +176,10 @@ export function registerTerminalHandlers(socket: SocketWithData, deps: TerminalH
         if (!entry) {
             return
         }
+        if (isAgyMirrorSessionId(entry.sessionId)) {
+            emitTerminalError(terminalId, WORKBENCH_READONLY_MIRROR_MESSAGE)
+            return
+        }
 
         const cliSocket = resolveCliSocket(entry, true)
         if (!cliSocket) {
@@ -199,6 +208,10 @@ export function registerTerminalHandlers(socket: SocketWithData, deps: TerminalH
         if (!entry) {
             return
         }
+        if (isAgyMirrorSessionId(entry.sessionId)) {
+            emitTerminalError(terminalId, WORKBENCH_READONLY_MIRROR_MESSAGE)
+            return
+        }
 
         const cliSocket = resolveCliSocket(entry, true)
         if (!cliSocket) {
@@ -222,6 +235,10 @@ export function registerTerminalHandlers(socket: SocketWithData, deps: TerminalH
         const { terminalId } = parsed.data
         const entry = resolveEntryForSocket(terminalId)
         if (!entry) {
+            return
+        }
+        if (isAgyMirrorSessionId(entry.sessionId)) {
+            emitTerminalError(terminalId, WORKBENCH_READONLY_MIRROR_MESSAGE)
             return
         }
 
@@ -257,6 +274,7 @@ export function registerTerminalHandlers(socket: SocketWithData, deps: TerminalH
     // rejection path (a session that just went inactive) unmounts the terminal
     // view anyway via canViewAgentTerminal, so there is no live viewer to inform.
     const isAuthorizedSession = (sessionId: string): boolean => {
+        if (isAgyMirrorSessionId(sessionId)) return false
         const session = getSession(sessionId)
         return Boolean(namespace && session && session.namespace === namespace && session.active)
     }
@@ -337,6 +355,10 @@ export function registerTerminalHandlers(socket: SocketWithData, deps: TerminalH
         const { sessionId, data: keys } = parsed.data
         if (workbenchNoShell()) {
             emitTerminalError('agent', WORKBENCH_NO_SHELL_MESSAGE)
+            return
+        }
+        if (isAgyMirrorSessionId(sessionId)) {
+            emitTerminalError('agent', WORKBENCH_READONLY_MIRROR_MESSAGE)
             return
         }
         if (!isAuthorizedSession(sessionId)) {

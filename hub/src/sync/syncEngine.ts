@@ -1,4 +1,5 @@
 import { assertWorkbenchPermissionChangeAllowed, assertWorkbenchSpawnAllowed } from './workbench'
+import { assertNotAgyMirrorSession, isAgyMirrorSessionId, WorkbenchAgyMirror } from './workbenchAgyMirror'
 /**
  * Sync Engine for HAPI Telegram Bot (Direct Connect)
  *
@@ -195,6 +196,7 @@ function extractClaudeUserMessageTextFromAgentOutput(content: unknown): string |
 }
 
 export class SyncEngine {
+    private readonly agyMirror = new WorkbenchAgyMirror()
     private readonly archiveRequests = new Map<string, Promise<void>>()
     private readonly eventPublisher: EventPublisher
     private readonly sessionCache: SessionCache
@@ -449,7 +451,11 @@ export class SyncEngine {
     }
 
     getSessionsByNamespace(namespace: string): Session[] {
-        return this.sessionCache.getSessionsByNamespace(namespace)
+        const cached = this.sessionCache.getSessionsByNamespace(namespace)
+        const mirrored = this.agyMirror.listSessions(namespace)
+        if (mirrored.length === 0) return cached
+        const existingIds = new Set(cached.map((session) => session.id))
+        return [...cached, ...mirrored.filter((session) => !existingIds.has(session.id))]
     }
 
     searchSessionContent(
@@ -495,10 +501,16 @@ export class SyncEngine {
     }
 
     getSession(sessionId: string): Session | undefined {
+        if (isAgyMirrorSessionId(sessionId)) {
+            return this.agyMirror.getSession(sessionId, 'default')
+        }
         return this.sessionCache.getSession(sessionId) ?? this.sessionCache.refreshSession(sessionId) ?? undefined
     }
 
     getSessionByNamespace(sessionId: string, namespace: string): Session | undefined {
+        if (isAgyMirrorSessionId(sessionId)) {
+            return this.agyMirror.getSession(sessionId, namespace)
+        }
         const session = this.sessionCache.getSessionByNamespace(sessionId, namespace)
             ?? this.sessionCache.refreshSession(sessionId)
         if (!session || session.namespace !== namespace) {
@@ -511,6 +523,12 @@ export class SyncEngine {
         sessionId: string,
         namespace: string
     ): { ok: true; sessionId: string; session: Session } | { ok: false; reason: 'not-found' | 'access-denied' } {
+        if (isAgyMirrorSessionId(sessionId)) {
+            const mirrored = this.agyMirror.getSession(sessionId, namespace)
+            return mirrored
+                ? { ok: true, sessionId, session: mirrored }
+                : { ok: false, reason: 'not-found' }
+        }
         return this.sessionCache.resolveSessionAccess(sessionId, namespace)
     }
 
@@ -556,6 +574,9 @@ export class SyncEngine {
             epoch?: number | null
         }
     ): MessagesResponse {
+        if (isAgyMirrorSessionId(sessionId)) {
+            return this.agyMirror.getMessagesPage(sessionId, options)
+        }
         return this.messageService.getMessagesPage(sessionId, options)
     }
 
@@ -1268,6 +1289,7 @@ export class SyncEngine {
         }
     ): Promise<void> {
         if (/^\/(?:clear|new)(?:\s|$)/i.test(payload.text.trim())) assertWorkbenchSpawnAllowed()
+        assertNotAgyMirrorSession(sessionId)
         if (this.historyActionsInFlight.has(sessionId)) {
             throw new Error('Conversation history action already in progress')
         }
@@ -1283,6 +1305,7 @@ export class SyncEngine {
         sessionId: string,
         messageId: string
     ): Promise<CancelQueuedMessageResult> {
+        assertNotAgyMirrorSession(sessionId)
         return this.messageService.cancelQueuedMessage(sessionId, messageId)
     }
 
@@ -1290,6 +1313,7 @@ export class SyncEngine {
         sessionId: string,
         messageId: string
     ): Promise<RetryIndeterminateMessageResult> {
+        assertNotAgyMirrorSession(sessionId)
         return this.messageService.retryIndeterminateMessage(sessionId, messageId)
     }
 
@@ -1304,6 +1328,7 @@ export class SyncEngine {
         sessionId: string,
         messageId: string
     ): Promise<SteerQueuedMessageResponse> {
+        assertNotAgyMirrorSession(sessionId)
         const session = this.getSession(sessionId)
         if (!session) {
             return { status: 'failed', error: 'Session not found', localId: null }
@@ -1376,6 +1401,7 @@ export class SyncEngine {
         decision?: 'approved' | 'approved_for_session' | 'denied' | 'abort',
         answers?: Record<string, string[]> | Record<string, { answers: string[] }>
     ): Promise<void> {
+        assertNotAgyMirrorSession(sessionId)
         await this.rpcGateway.approvePermission(sessionId, requestId, mode, allowTools, decision, answers)
     }
 
@@ -1384,10 +1410,12 @@ export class SyncEngine {
         requestId: string,
         decision?: 'approved' | 'approved_for_session' | 'denied' | 'abort'
     ): Promise<void> {
+        assertNotAgyMirrorSession(sessionId)
         await this.rpcGateway.denyPermission(sessionId, requestId, decision)
     }
 
     async abortSession(sessionId: string): Promise<void> {
+        assertNotAgyMirrorSession(sessionId)
         await this.rpcGateway.abortSession(sessionId)
     }
 
@@ -1773,6 +1801,7 @@ export class SyncEngine {
         messageLocalId?: string
     ): Promise<{ type: 'success'; sessionId: string } | { type: 'error'; message: string }> {
         assertWorkbenchSpawnAllowed()
+        assertNotAgyMirrorSession(sessionId)
         const candidate = this.sessionCache.getSessionByNamespace(sessionId, namespace)
         if (candidate?.metadata?.codexResumePending) {
             return { type: 'error', message: 'Codex resume startup is unconfirmed; retry resume or archive to confirm its process stopped before forking' }
@@ -2054,6 +2083,7 @@ export class SyncEngine {
         namespace: string,
         messageLocalId: string
     ): Promise<{ type: 'success' } | { type: 'error'; message: string; code?: RewindConversationErrorCode; hydrateFailed?: boolean }> {
+        assertNotAgyMirrorSession(sessionId)
         if (this.historyActionsInFlight.has(sessionId)) {
             return { type: 'error', message: 'Conversation history action already in progress' }
         }
@@ -2141,6 +2171,7 @@ export class SyncEngine {
     }
 
     async archiveSession(sessionId: string): Promise<void> {
+        assertNotAgyMirrorSession(sessionId)
         const existing = this.archiveRequests.get(sessionId)
         if (existing) return existing
         const operation = this.archiveSessionOnce(sessionId)
@@ -2489,6 +2520,7 @@ export class SyncEngine {
 
     async clearConversation(sessionId: string, namespace: string): Promise<{ sessionId: string }> {
         assertWorkbenchSpawnAllowed()
+        assertNotAgyMirrorSession(sessionId)
         const access = this.sessionCache.resolveSessionAccess(sessionId, namespace)
         if (!access.ok || !access.session.active || !access.session.metadata?.capabilities?.concurrentClients) {
             throw new Error('Clear requires an active shared session')
@@ -2513,6 +2545,7 @@ export class SyncEngine {
     }
 
     async switchSession(sessionId: string, to: 'remote' | 'local'): Promise<void> {
+        assertNotAgyMirrorSession(sessionId)
         if (this.getSession(sessionId)?.metadata?.capabilities?.concurrentClients) throw new Error('control_mode_not_applicable')
         if (this.historyActionsInFlight.has(sessionId)) {
             throw new Error('Conversation history action already in progress')
@@ -2521,18 +2554,22 @@ export class SyncEngine {
     }
 
     async renameSession(sessionId: string, name: string | undefined, titleLocked?: boolean): Promise<void> {
+        assertNotAgyMirrorSession(sessionId)
         await this.sessionCache.renameSession(sessionId, name, titleLocked)
     }
 
     async suggestSessionTitle(sessionId: string): Promise<string> {
+        assertNotAgyMirrorSession(sessionId)
         return await this.titleSuggestionService.suggestTitle(sessionId)
     }
 
     async updateSessionSummary(sessionId: string, text: string, titleLocked?: boolean): Promise<void> {
+        assertNotAgyMirrorSession(sessionId)
         await this.sessionCache.updateSessionSummary(sessionId, text, titleLocked)
     }
 
     async deleteSession(sessionId: string): Promise<void> {
+        assertNotAgyMirrorSession(sessionId)
         if (this.sessionCache.getSession(sessionId)?.metadata?.codexResumePending) throw new Error('Codex resume startup is unconfirmed; archive to confirm termination before deleting')
         if (this.historyActionsInFlight.has(sessionId) || this.archivedForkPending(sessionId)) {
             throw new Error('Archived fork is pending; reconcile it before deleting the source')
@@ -2555,6 +2592,7 @@ export class SyncEngine {
             copilotAgentMode?: CopilotAgentMode
         }
     ): Promise<void> {
+        assertNotAgyMirrorSession(sessionId)
         const session = this.sessionCache.getSession(sessionId)
         if (!session?.active) {
             // No CLI is running: the hub's PRESERVE_REMOTE environment owns this check.
@@ -3570,6 +3608,7 @@ export class SyncEngine {
 
     async resumeSession(sessionId: string, namespace: string, opts?: { permissionMode?: PermissionMode }): Promise<ResumeSessionResult> {
         assertWorkbenchSpawnAllowed()
+        assertNotAgyMirrorSession(sessionId)
         if (this.archivedForkPending(sessionId, namespace)) {
             return { type: 'error', message: 'Archived fork is in progress; retry the fork before reopening', code: 'resume_failed' }
         }
@@ -4077,6 +4116,7 @@ export class SyncEngine {
      */
     async reopenSession(sessionId: string, namespace: string): Promise<ReopenSessionResult> {
         assertWorkbenchSpawnAllowed()
+        assertNotAgyMirrorSession(sessionId)
         if (this.archivedForkPending(sessionId, namespace)) {
             return { type: 'error', message: 'Archived fork is in progress; retry the fork before reopening', code: 'resume_failed' }
         }
@@ -4864,10 +4904,12 @@ export class SyncEngine {
     }
 
     async uploadFile(sessionId: string, filename: string, content: string, mimeType: string): Promise<RpcUploadFileResponse> {
+        assertNotAgyMirrorSession(sessionId)
         return await this.rpcGateway.uploadFile(sessionId, filename, content, mimeType)
     }
 
     async deleteUploadFile(sessionId: string, path: string): Promise<RpcDeleteUploadResponse> {
+        assertNotAgyMirrorSession(sessionId)
         return await this.rpcGateway.deleteUploadFile(sessionId, path)
     }
 
