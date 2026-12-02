@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Hono } from 'hono'
@@ -31,11 +31,21 @@ function makeFixtureRoot() {
     return { root, windowBoardDir, brainDir, dispatcherPath }
 }
 
-function writeTranscript(brainDir: string, uuid: string, lines: Array<Record<string, unknown>>) {
+function writeTranscript(
+    brainDir: string,
+    uuid: string,
+    lines: Array<Record<string, unknown>>,
+    mtimeMs?: number
+) {
     const logDir = join(brainDir, uuid, '.system_generated', 'logs')
     mkdirSync(logDir, { recursive: true })
+    const filePath = join(logDir, 'transcript.jsonl')
     const body = `${lines.map((line) => JSON.stringify(line)).join('\n')}\n`
-    writeFileSync(join(logDir, 'transcript.jsonl'), body, 'utf8')
+    writeFileSync(filePath, body, 'utf8')
+    if (typeof mtimeMs === 'number') {
+        const dt = new Date(mtimeMs)
+        utimesSync(filePath, dt, dt)
+    }
 }
 
 afterEach(() => {
@@ -52,18 +62,22 @@ describe('WorkbenchAgyMirror discovery, state accuracy, and transcript folding',
     const UUID_IDLE = '33333333-4444-4555-8666-777777777777'
     const UUID_OFFLINE = '44444444-5555-4666-8777-888888888888'
     const UUID_STALE = '55555555-6666-4777-8888-999999999999'
+    const UUID_STALE_LOG = '55555555-6666-4777-8888-999999999990'
+    const UUID_SAME_LABEL = '55555555-6666-4777-8888-999999999991'
+    const UUID_NO_MACHINE = '55555555-6666-4777-8888-999999999992'
     const UUID_REVIEW = '66666666-7777-4888-8999-aaaaaaaaaaaa'
     const UUID_WORKER = '77777777-8888-4999-8aaa-bbbbbbbbbbbb'
     const UUID_CLAUDE = '88888888-9999-4aaa-8bbb-cccccccccccc'
 
     it('filters strictly to interactive local Antigravity work windows and maps honest states', () => {
         const { windowBoardDir, brainDir, dispatcherPath } = makeFixtureRoot()
-        const nowMs = Date.parse('2026-12-02T20:00:00+08:00')
-        const alivePids = new Set([1001, 1002, 1003, 1004, 1006])
+        const nowMs = Date.now()
+        const alivePids = new Set([1001, 1002, 1003, 1004, 1006, 1007, 1008])
 
         writeFileSync(dispatcherPath, JSON.stringify({
             window_label: 'common-agy-14f1',
             session_id: UUID_DISPATCH,
+            machine: '1000HOURS',
             windows: {
                 '1000HOURS': {
                     tool: 'antigravity',
@@ -84,6 +98,7 @@ describe('WorkbenchAgyMirror discovery, state accuracy, and transcript folding',
             mode: 'work',
             launcher_profile: 'work',
             permission_mode: 'ask',
+            machine: '1000HOURS',
             session_id: UUID_DISPATCH,
             window_label: 'common-agy-14f1',
             zone: 'common',
@@ -108,13 +123,14 @@ describe('WorkbenchAgyMirror discovery, state accuracy, and transcript folding',
                 model: 'gemini-4-neon',
                 content: '已完成检查。\n需要你：确认是否现在发送到三人群。',
             },
-        ])
+        ], nowMs - 10_000)
 
         // 2. Running window (user prompt awaiting reply)
         writeBoard('running', {
             backend: 'antigravity',
             mode: 'work',
             launcher_profile: 'work',
+            machine: '1000HOURS',
             session_id: UUID_RUNNING,
             display_name: '许疃高密度窗口',
             zone: 'xutuan',
@@ -124,12 +140,13 @@ describe('WorkbenchAgyMirror discovery, state accuracy, and transcript folding',
         })
         writeTranscript(brainDir, UUID_RUNNING, [
             { author: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', timestamp: nowMs - 5_000, content: '跑一下全套检验' },
-        ])
+        ], nowMs - 5_000)
 
         // 3. Background watch window
         writeBoard('bg', {
             backend: 'antigravity',
             mode: 'work',
+            machine: '1000HOURS',
             session_id: UUID_BG,
             zone: 'tender-common',
             host_pid: 1003,
@@ -140,12 +157,13 @@ describe('WorkbenchAgyMirror discovery, state accuracy, and transcript folding',
         writeTranscript(brainDir, UUID_BG, [
             { author: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', timestamp: nowMs - 30_000, content: '盯住CI' },
             { author: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', timestamp: nowMs - 15_000, content: '已启动后台轮询。没有要你做的事。' },
-        ])
+        ], nowMs - 15_000)
 
         // 4. Genuine idle window
         writeBoard('idle', {
             backend: 'antigravity',
             mode: 'work',
+            machine: '1000HOURS',
             session_id: UUID_IDLE,
             zone: 'common',
             host_pid: 1004,
@@ -155,12 +173,13 @@ describe('WorkbenchAgyMirror discovery, state accuracy, and transcript folding',
         writeTranscript(brainDir, UUID_IDLE, [
             { author: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', timestamp: nowMs - 30_000, content: '记一下进度' },
             { author: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', timestamp: nowMs - 20_000, content: '已记录完毕。没有要你做的事。' },
-        ])
+        ], nowMs - 20_000)
 
         // 5. Dead PID -> offline
         writeBoard('offline', {
             backend: 'antigravity',
             mode: 'work',
+            machine: '1000HOURS',
             session_id: UUID_OFFLINE,
             zone: 'common',
             host_pid: 9999,
@@ -172,6 +191,7 @@ describe('WorkbenchAgyMirror discovery, state accuracy, and transcript folding',
         writeBoard('stale', {
             backend: 'antigravity',
             mode: 'work',
+            machine: '1000HOURS',
             session_id: UUID_STALE,
             zone: 'common',
             host_pid: 1006,
@@ -179,10 +199,51 @@ describe('WorkbenchAgyMirror discovery, state accuracy, and transcript folding',
             state: 'idle',
         })
 
-        // Excluded entries
+        // 7. Alive PID with readable transcript, but BOTH board and transcript are stale beyond staleThresholdMs -> stale (NEVER fake idle!)
+        const staleAt = nowMs - 20 * 60 * 1000
+        writeBoard('stale-with-log', {
+            backend: 'antigravity',
+            mode: 'work',
+            machine: '1000HOURS',
+            session_id: UUID_STALE_LOG,
+            zone: 'common',
+            host_pid: 1007,
+            updated_at: new Date(staleAt).toISOString(),
+            state: 'idle',
+        })
+        writeTranscript(brainDir, UUID_STALE_LOG, [
+            { author: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', timestamp: staleAt - 5_000, content: '旧问题' },
+            { author: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', timestamp: staleAt, content: '旧回复。没有要你做的事。' },
+        ], staleAt)
+
+        // 8. Different session sharing dispatcher window_label must NOT inherit '调度窗口' title
+        writeBoard('same-label', {
+            backend: 'antigravity',
+            mode: 'work',
+            machine: '1000HOURS',
+            session_id: UUID_SAME_LABEL,
+            window_label: 'common-agy-14f1',
+            zone: 'qinan',
+            host_pid: 1008,
+            updated_at: new Date(nowMs - 10_000).toISOString(),
+            state: 'idle',
+        })
+        writeTranscript(brainDir, UUID_SAME_LABEL, [
+            { author: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', timestamp: nowMs - 10_000, content: '查进度' },
+            { author: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', timestamp: nowMs - 10_000, content: '已查。没有要你做的事。' },
+        ], nowMs - 10_000)
+
+        // Excluded entries (including missing machine)
+        writeBoard('excluded-no-machine', {
+            backend: 'antigravity',
+            mode: 'work',
+            session_id: UUID_NO_MACHINE,
+            host_pid: 1001,
+        })
         writeBoard('excluded-review', {
             backend: 'antigravity',
             mode: 'work',
+            machine: '1000HOURS',
             launcher_profile: 'review',
             session_id: UUID_REVIEW,
             host_pid: 1001,
@@ -190,6 +251,7 @@ describe('WorkbenchAgyMirror discovery, state accuracy, and transcript folding',
         writeBoard('excluded-worker', {
             backend: 'antigravity',
             mode: 'work',
+            machine: '1000HOURS',
             recovery_role: 'dispatch-worker',
             session_id: UUID_WORKER,
             host_pid: 1001,
@@ -197,6 +259,7 @@ describe('WorkbenchAgyMirror discovery, state accuracy, and transcript folding',
         writeBoard('excluded-claude', {
             backend: 'claude',
             mode: 'work',
+            machine: '1000HOURS',
             session_id: UUID_CLAUDE,
             host_pid: 1001,
         })
@@ -214,10 +277,13 @@ describe('WorkbenchAgyMirror discovery, state accuracy, and transcript folding',
         const sessions = mirror.listSessions('default')
         const byId = new Map(sessions.map((s) => [s.id, s]))
 
-        expect(sessions).toHaveLength(6)
+        expect(sessions).toHaveLength(8)
+        expect(byId.has(`${AGY_MIRROR_SESSION_PREFIX}${UUID_NO_MACHINE}`)).toBe(false)
         expect(byId.has(`${AGY_MIRROR_SESSION_PREFIX}${UUID_REVIEW}`)).toBe(false)
         expect(byId.has(`${AGY_MIRROR_SESSION_PREFIX}${UUID_WORKER}`)).toBe(false)
         expect(byId.has(`${AGY_MIRROR_SESSION_PREFIX}${UUID_CLAUDE}`)).toBe(false)
+        expect(mirror.listSessions('other-namespace')).toEqual([])
+        expect(mirror.getSession(`${AGY_MIRROR_SESSION_PREFIX}${UUID_DISPATCH}`, 'other-namespace')).toBeUndefined()
 
         const dispatch = byId.get(`${AGY_MIRROR_SESSION_PREFIX}${UUID_DISPATCH}`)!
         expect(dispatch.metadata?.name).toBe('调度窗口')
@@ -253,13 +319,21 @@ describe('WorkbenchAgyMirror discovery, state accuracy, and transcript folding',
         expect(stale.metadata?.lifecycleState).toBe('stale')
         expect(stale.metadata?.mirrorStatusNote).toBe('状态不可确认（离线或过期）')
 
+        const staleLog = byId.get(`${AGY_MIRROR_SESSION_PREFIX}${UUID_STALE_LOG}`)!
+        expect(staleLog.active).toBe(false)
+        expect(staleLog.metadata?.lifecycleState).toBe('stale')
+        expect(staleLog.metadata?.mirrorStatusNote).toBe('状态不可确认（离线或过期）')
+
+        const sameLabel = byId.get(`${AGY_MIRROR_SESSION_PREFIX}${UUID_SAME_LABEL}`)!
+        expect(sameLabel.metadata?.name).toBe('祁南项目')
+
         const page = mirror.getMessagesPage(`${AGY_MIRROR_SESSION_PREFIX}${UUID_DISPATCH}`, { limit: 10 })
         expect(page.messages).toHaveLength(2)
         expect(page.page.direction).toBe('latest')
         expect(page.page.hasMore).toBe(false)
     })
 
-    it('groups turns cleanly, emits 1-line tool summary + folded thinking block, and redacts secrets', () => {
+    it('groups turns cleanly, emits 1-line tool summary + folded thinking block, and redacts secrets including JSON-quoted keys', () => {
         const raw = [
             JSON.stringify({
                 author: 'USER_EXPLICIT',
@@ -275,7 +349,7 @@ describe('WorkbenchAgyMirror discovery, state accuracy, and transcript folding',
                 timestamp: 1_700_000_001_000,
                 tool_calls: [
                     { name: 'read_file', status: 'DONE', arguments: { Path: 'a.ts' } },
-                    { name: 'run_command', status: 'DONE', arguments: { CommandLine: 'ghp_1234567890abcdefghij123456' } },
+                    { name: 'run_command', status: 'DONE', arguments: { CommandLine: 'ghp_1234567890abcdefghij123456 {"token":"plain_raw_tok_98765"}' } },
                 ],
             }),
             JSON.stringify({
@@ -283,7 +357,7 @@ describe('WorkbenchAgyMirror discovery, state accuracy, and transcript folding',
                 type: 'PLANNER_RESPONSE',
                 status: 'DONE',
                 timestamp: 1_700_000_002_000,
-                content: '检查完成，没有发现泄漏 api_key=supersecret999999',
+                content: '检查完成，没有发现泄漏 api_key=supersecret999999 以及 {"api_key": "plain_json_secret_12345"}',
             }),
         ].join('\n')
 
@@ -306,10 +380,13 @@ describe('WorkbenchAgyMirror discovery, state accuracy, and transcript folding',
 
         expect(thinkingBlock?.thinking).toContain('工具调用明细（2 步）')
         expect(thinkingBlock?.thinking).not.toContain('ghp_1234567890abcdefghij123456')
+        expect(thinkingBlock?.thinking).not.toContain('plain_raw_tok_98765')
         expect(textBlock?.text).toContain('工具动作（共 2 步）：read_file、run_command（详情已折叠）')
         expect(textBlock?.text).toContain('检查完成')
         expect(textBlock?.text).not.toContain('supersecret999999')
+        expect(textBlock?.text).not.toContain('plain_json_secret_12345')
         expect(redactMirrorSecrets('sk-abcdefghijklmnop1234')).toBe('[已脱敏]')
+        expect(redactMirrorSecrets('{"password": "my_secret_pw_val"}')).toBe('{"password": "[已脱敏]"}')
     })
 })
 
@@ -376,6 +453,24 @@ describe('WorkbenchAgyMirror strict server-side read-only enforcement', () => {
         await expect(
             SyncEngine.prototype.deleteSession.call(emptyReceiver, MIRROR_ID)
         ).rejects.toThrow(WORKBENCH_READONLY_MIRROR_MESSAGE)
+        expect(() => SyncEngine.prototype.setSessionPinned.call(emptyReceiver, MIRROR_ID, true)).toThrow(
+            WORKBENCH_READONLY_MIRROR_MESSAGE
+        )
+        expect(() => SyncEngine.prototype.setSessionPinMode.call(emptyReceiver, MIRROR_ID, 'global')).toThrow(
+            WORKBENCH_READONLY_MIRROR_MESSAGE
+        )
+        expect(() =>
+            SyncEngine.prototype.updateReadState.call(emptyReceiver, MIRROR_ID, 'default', { action: 'mark-read' })
+        ).toThrow(WORKBENCH_READONLY_MIRROR_MESSAGE)
+        expect(() => SyncEngine.prototype.createScratchlistEntry.call(emptyReceiver, MIRROR_ID, 'draft')).toThrow(
+            WORKBENCH_READONLY_MIRROR_MESSAGE
+        )
+        expect(() =>
+            SyncEngine.prototype.updateScratchlistEntry.call(emptyReceiver, MIRROR_ID, 'e1', { text: 'edit' })
+        ).toThrow(WORKBENCH_READONLY_MIRROR_MESSAGE)
+        expect(() => SyncEngine.prototype.deleteScratchlistEntry.call(emptyReceiver, MIRROR_ID, 'e1')).toThrow(
+            WORKBENCH_READONLY_MIRROR_MESSAGE
+        )
     })
 
     it('rejects terminal socket creation and agent-terminal input for mirror sessions', () => {

@@ -485,10 +485,12 @@ export class SyncEngine {
     }
 
     setSessionPinned(sessionId: string, pinned: boolean): void {
+        assertNotAgyMirrorSession(sessionId)
         this.sessionCache.setSessionPinned(sessionId, pinned)
     }
 
     setSessionPinMode(sessionId: string, mode: 'none' | 'project' | 'global'): void {
+        assertNotAgyMirrorSession(sessionId)
         this.sessionCache.setSessionPinMode(sessionId, mode)
     }
 
@@ -502,7 +504,7 @@ export class SyncEngine {
 
     getSession(sessionId: string): Session | undefined {
         if (isAgyMirrorSessionId(sessionId)) {
-            return this.agyMirror.getSession(sessionId, 'default')
+            return this.agyMirror.getSession(sessionId, this.agyMirror.getAllowedNamespace())
         }
         return this.sessionCache.getSession(sessionId) ?? this.sessionCache.refreshSession(sessionId) ?? undefined
     }
@@ -524,6 +526,9 @@ export class SyncEngine {
         namespace: string
     ): { ok: true; sessionId: string; session: Session } | { ok: false; reason: 'not-found' | 'access-denied' } {
         if (isAgyMirrorSessionId(sessionId)) {
+            if (!this.agyMirror.isNamespaceAllowed(namespace)) {
+                return { ok: false, reason: 'access-denied' }
+            }
             const mirrored = this.agyMirror.getSession(sessionId, namespace)
             return mirrored
                 ? { ok: true, sessionId, session: mirrored }
@@ -833,6 +838,7 @@ export class SyncEngine {
     }
 
     updateReadState(sessionId: string, namespace: string, request: SessionReadStateRequest) {
+        assertNotAgyMirrorSession(sessionId)
         const result = this.store.sessions.updateReadState(sessionId, namespace, request)
         if (result?.status === 'ok') this.sessionCache.syncReadState(sessionId)
         return result
@@ -940,6 +946,7 @@ export class SyncEngine {
             attachments: import('@hapi/protocol').ScratchlistAttachmentMetadata[]
         }
     } | { outcome: 'session-not-found' } {
+        assertNotAgyMirrorSession(sessionId)
         const result = this.store.scratchlist.create(sessionId, text, options)
         if (result.outcome === 'session-not-found') {
             return result
@@ -973,6 +980,7 @@ export class SyncEngine {
         updatedAt: number
         attachments: import('@hapi/protocol').ScratchlistAttachmentMetadata[]
     } | null {
+        assertNotAgyMirrorSession(sessionId)
         const updated = this.store.scratchlist.update(sessionId, entryId, patch)
         if (!updated) return null
         this.sessionCache.emitScratchlistChanged(sessionId, updated.updatedAt)
@@ -986,6 +994,7 @@ export class SyncEngine {
     }
 
     deleteScratchlistEntry(sessionId: string, entryId: string): boolean {
+        assertNotAgyMirrorSession(sessionId)
         const existing = this.store.scratchlist.get(sessionId, entryId)
         const removed = this.store.scratchlist.delete(sessionId, entryId)
         if (removed && existing) {

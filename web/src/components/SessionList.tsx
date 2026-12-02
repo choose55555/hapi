@@ -181,6 +181,10 @@ export function emptyRunningBuckets(): Record<RunningBucketKey, SessionSummary[]
     return { working: [], pending: [], active: [], idle: [] }
 }
 
+export function getRunningSectionBucketKeys(activeFirst: boolean): RunningBucketKey[] {
+    return activeFirst ? ['pending', 'working'] : ['working', 'pending']
+}
+
 /**
  * Split the connected sessions into the in-progress / active sub-buckets the
  * pinned sections render. Pure so the bucketing rules stay testable.
@@ -2863,7 +2867,7 @@ export function SessionList(props: {
                     onToggle: () => setRunningSectionCollapsed((value) => !value),
                     pulse: true,
                     count: runningSessionTotal,
-                    bucketKeys: ['pending', 'working'],
+                    bucketKeys: getRunningSectionBucketKeys(listView.activeFirst),
                 })}
                 {renderPinnedSection({
                     sectionKey: 'active-section',

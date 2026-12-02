@@ -1,6 +1,6 @@
 import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
-import { isAbsolute, join, relative, resolve } from 'node:path'
+import { isAbsolute, join, parse, relative, resolve } from 'node:path'
 import { HTTPException } from 'hono/http-exception'
 import type { MiddlewareHandler } from 'hono'
 import type { MessagesResponse } from '@hapi/protocol/apiTypes'
@@ -103,13 +103,25 @@ export const workbenchAgyMirrorReadOnlyMiddleware: MiddlewareHandler<WebAppEnv> 
 
 export function redactMirrorSecrets(text: string): string {
     return text
+        .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[已脱敏]')
         .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, '$1[已脱敏]')
         .replace(/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g, '[已脱敏]')
         .replace(/\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, '[已脱敏]')
         .replace(/\bsk-[A-Za-z0-9_-]{16,}\b/g, '[已脱敏]')
         .replace(/\bxai-[A-Za-z0-9_-]{16,}\b/g, '[已脱敏]')
         .replace(/\bAIza[0-9A-Za-z_-]{20,}\b/g, '[已脱敏]')
-        .replace(/\b((?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|password|passwd|secret|authorization|cookie)\s*[:=]\s*)(["']?)[^\s"',;]{8,}\2/gi, '$1[已脱敏]')
+        .replace(
+            /("(?:[^"\\]*(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|session[_-]?token|client[_-]?secret|private[_-]?key|password|passwd|secret|token|authorization|cookie)[^"\\]*)"\s*:\s*")([^"\\]*(?:\\.[^"\\]*)*)(")/gi,
+            '$1[已脱敏]$3'
+        )
+        .replace(
+            /('(?:[^'\\]*(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|session[_-]?token|client[_-]?secret|private[_-]?key|password|passwd|secret|token|authorization|cookie)[^'\\]*)'\s*:\s*')([^'\\]*(?:\\.[^'\\]*)*)(')/gi,
+            '$1[已脱敏]$3'
+        )
+        .replace(
+            /\b((?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|session[_-]?token|client[_-]?secret|private[_-]?key|password|passwd|secret|token|authorization|cookie)\s*[:=]\s*)(["']?)[^\s"',;]{4,}\2/gi,
+            '$1[已脱敏]'
+        )
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -137,8 +149,27 @@ function parseTimestampMs(value: unknown): number | null {
     return null
 }
 
+function hasNoSymlinkAncestors(targetPath: string): boolean {
+    const resolved = resolve(targetPath)
+    const { root } = parse(resolved)
+    const rel = relative(root, resolved)
+    const parts = rel.split(/[\\/]+/).filter(Boolean)
+    let cur = root
+    for (let i = 0; i < parts.length; i += 1) {
+        cur = join(cur, parts[i])
+        try {
+            const st = lstatSync(cur)
+            if (st.isSymbolicLink()) return false
+        } catch {
+            return false
+        }
+    }
+    return true
+}
+
 function isSafeNonSymlinkFile(filePath: string): boolean {
     try {
+        if (!hasNoSymlinkAncestors(filePath)) return false
         const st = lstatSync(filePath)
         return !st.isSymbolicLink() && st.isFile()
     } catch {
@@ -148,6 +179,7 @@ function isSafeNonSymlinkFile(filePath: string): boolean {
 
 function isSafeNonSymlinkDir(dirPath: string): boolean {
     try {
+        if (!hasNoSymlinkAncestors(dirPath)) return false
         const st = lstatSync(dirPath)
         return !st.isSymbolicLink() && st.isDirectory()
     } catch {
@@ -164,10 +196,10 @@ function hasNoSymlinkBetween(rootDir: string, targetFile: string): boolean {
     const resolvedRoot = resolve(rootDir)
     const resolvedTarget = resolve(targetFile)
     if (!isPathInsideRoot(resolvedRoot, resolvedTarget)) return false
+    if (!isSafeNonSymlinkDir(resolvedRoot)) return false
     const rel = relative(resolvedRoot, resolvedTarget)
     const parts = rel.split(/[\\/]+/).filter(Boolean)
     let cur = resolvedRoot
-    if (!isSafeNonSymlinkDir(cur)) return false
     for (let i = 0; i < parts.length; i += 1) {
         cur = join(cur, parts[i])
         try {
@@ -546,12 +578,12 @@ export function parseAgyTranscriptJsonl(
             if (foldedLines.length > 0) {
                 contentBlocks.push({
                     type: 'thinking',
-                    thinking: truncateText(foldedLines.join('\n'), MAX_FOLDED_DETAIL_CHARS),
+                    thinking: redactMirrorSecrets(truncateText(foldedLines.join('\n'), MAX_FOLDED_DETAIL_CHARS)),
                 })
             }
             contentBlocks.push({
                 type: 'text',
-                text: visibleParts.join('\n\n'),
+                text: redactMirrorSecrets(visibleParts.join('\n\n')),
             })
 
             seq += 1
@@ -610,7 +642,6 @@ export function parseAgyTranscriptJsonl(
 
 type DispatcherIdentity = {
     sessionIds: Set<string>
-    windowLabels: Set<string>
 }
 
 type WindowBoardRecord = {
@@ -635,6 +666,7 @@ export type WorkbenchAgyMirrorOptions = {
     dispatcherPath?: string
     brainDir?: string
     machineName?: string
+    namespace?: string
     staleThresholdMs?: number
     runningRecencyMs?: number
     maxTranscriptBytes?: number
@@ -671,6 +703,7 @@ export class WorkbenchAgyMirror {
     private readonly dispatcherPath: string
     private readonly brainDir: string
     private readonly machineName: string
+    private readonly allowedNamespace: string
     private readonly staleThresholdMs: number
     private readonly runningRecencyMs: number
     private readonly maxTranscriptBytes: number
@@ -693,6 +726,11 @@ export class WorkbenchAgyMirror {
             ?? process.env.HAPI_WORKBENCH_AGY_MIRROR_MACHINE_NAME
             ?? process.env.COMPUTERNAME
             ?? hostname()
+        this.allowedNamespace = (
+            options?.namespace
+            ?? process.env.HAPI_WORKBENCH_AGY_MIRROR_NAMESPACE
+            ?? 'default'
+        ).trim() || 'default'
         this.staleThresholdMs = options?.staleThresholdMs ?? DEFAULT_STALE_THRESHOLD_MS
         this.runningRecencyMs = options?.runningRecencyMs ?? DEFAULT_RUNNING_RECENCY_MS
         this.maxTranscriptBytes = options?.maxTranscriptBytes ?? DEFAULT_MAX_TRANSCRIPT_BYTES
@@ -700,29 +738,34 @@ export class WorkbenchAgyMirror {
         this.now = options?.now ?? Date.now
     }
 
+    getAllowedNamespace(): string {
+        return this.allowedNamespace
+    }
+
+    isNamespaceAllowed(namespace: string): boolean {
+        return namespace === this.allowedNamespace
+    }
+
     private readDispatcherIdentity(): DispatcherIdentity {
         const sessionIds = new Set<string>()
-        const windowLabels = new Set<string>()
         const raw = readBoundedUtf8(this.dispatcherPath, MAX_BOARD_JSON_BYTES)
-        if (!raw || !raw.text.trim()) return { sessionIds, windowLabels }
+        if (!raw || !raw.text.trim()) return { sessionIds }
         let parsed: unknown
         try {
             parsed = JSON.parse(raw.text)
         } catch {
-            return { sessionIds, windowLabels }
+            return { sessionIds }
         }
         const root = asRecord(parsed)
-        if (!root) return { sessionIds, windowLabels }
+        if (!root) return { sessionIds }
 
         const acceptEntry = (entry: Record<string, unknown>) => {
             const tool = asString(entry.tool)?.toLowerCase()
             if (tool && tool !== 'antigravity') return
             const machine = asString(entry.machine)
-            if (machine && machine.toLowerCase() !== this.machineName.toLowerCase()) return
+            if (!machine || machine.toLowerCase() !== this.machineName.toLowerCase()) return
             const sid = asString(entry.session_id)
             if (sid && UUID_PATTERN.test(sid)) sessionIds.add(sid.toLowerCase())
-            const label = asString(entry.window_label)
-            if (label) windowLabels.add(label)
         }
 
         acceptEntry(root)
@@ -741,7 +784,7 @@ export class WorkbenchAgyMirror {
                 }
             }
         }
-        return { sessionIds, windowLabels }
+        return { sessionIds }
     }
 
     private readBoardRecords(): WindowBoardRecord[] {
@@ -791,7 +834,7 @@ export class WorkbenchAgyMirror {
             if (windowLabel && isExcludedRole(windowLabel)) continue
 
             const machine = asString(rec.machine)
-            if (machine && machine.toLowerCase() !== this.machineName.toLowerCase()) continue
+            if (!machine || machine.toLowerCase() !== this.machineName.toLowerCase()) continue
 
             const rawUuid = asString(rec.session_id)
                 ?? asString(rec.native_session_id)
@@ -855,7 +898,7 @@ export class WorkbenchAgyMirror {
     }
 
     private resolveDisplayTitle(record: WindowBoardRecord, dispatcher: DispatcherIdentity): string {
-        if (dispatcher.sessionIds.has(record.uuid) || (record.windowLabel && dispatcher.windowLabels.has(record.windowLabel))) {
+        if (dispatcher.sessionIds.has(record.uuid)) {
             return '调度窗口'
         }
         if (record.displayName) return record.displayName
@@ -897,8 +940,8 @@ export class WorkbenchAgyMirror {
             thinking = false
             lifecycleState = 'offline'
             mirrorStatusNote = '已离线'
-        } else if (!pidAlive || !transcriptReadable) {
-            // Honest boundary: PID unconfirmed or transcript missing/unreadable -> never fake idle.
+        } else if (!pidAlive || !transcriptReadable || recencyAgeMs > this.staleThresholdMs) {
+            // Honest boundary: PID unconfirmed, transcript unreadable, or both board & transcript stale -> never fake idle.
             active = false
             thinking = false
             lifecycleState = 'stale'
@@ -985,7 +1028,7 @@ export class WorkbenchAgyMirror {
     }
 
     listSessions(namespace: string): Session[] {
-        if (!this.enabled) return []
+        if (!this.enabled || !this.isNamespaceAllowed(namespace)) return []
         const records = this.readBoardRecords()
         if (records.length === 0) return []
         const dispatcher = this.readDispatcherIdentity()
@@ -996,7 +1039,7 @@ export class WorkbenchAgyMirror {
     }
 
     getSession(sessionId: string, namespace: string): Session | undefined {
-        if (!this.enabled) return undefined
+        if (!this.enabled || !this.isNamespaceAllowed(namespace)) return undefined
         const uuid = extractAgyMirrorUuid(sessionId)
         if (!uuid) return undefined
         const records = this.readBoardRecords()

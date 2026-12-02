@@ -227,7 +227,7 @@ export function SessionRowSummary(props: {
                         >
                             {sessionName}
                         </div>
-                        {isAgyFlavor ? (
+                        {isReadOnlyMirror && isAgyFlavor ? (
                             <span
                                 data-testid="session-agy-badge"
                                 className="shrink-0 rounded bg-[var(--app-secondary-bg)] px-1 py-0.5 text-[10px] font-medium leading-none text-[var(--app-hint)]"

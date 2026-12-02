@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { SessionSummary } from '@/types/api'
 import { I18nProvider } from '@/lib/i18n-context'
 import { createSessionComparator, isSessionWaitingForDecision } from '@/lib/sessionListOrder'
-import { groupSessionsByDirectory } from './SessionList'
+import { groupSessionsByDirectory, getRunningSectionBucketKeys } from './SessionList'
 import { sessionRowStatus, sessionRowVisibleText } from './sessionRowFourState'
 import { SessionRowSummary } from './SessionRowSummary'
 
@@ -68,6 +68,8 @@ describe('Mobile waiting-for-decision pinning and Antigravity mirror UI', () => 
             createSessionComparator({ sort: 'last-message', activeFirst: false })
         )
         expect(sortedLegacy.map((s) => s.id)).toEqual(['running-new', waitingOld.id])
+        expect(getRunningSectionBucketKeys(true)).toEqual(['pending', 'working'])
+        expect(getRunningSectionBucketKeys(false)).toEqual(['working', 'pending'])
     })
 
     it('promotes directory groups containing a waiting session when activeFirst is enabled', () => {
@@ -146,9 +148,23 @@ describe('Mobile waiting-for-decision pinning and Antigravity mirror UI', () => 
             id: 'claude-normal',
             metadata: { path: '/work/common', name: '普通Claude', flavor: 'claude' },
         })
-        render(
+        const { unmount: unmountClaude } = render(
             <I18nProvider>
                 <SessionRowSummary session={claudeSession} showDetailedStatus={true} />
+            </I18nProvider>
+        )
+        expect(screen.queryByTestId('session-agy-badge')).toBeNull()
+        expect(screen.queryByTestId('session-readonly-badge')).toBeNull()
+        unmountClaude()
+
+        // Ordinary non-mirror Antigravity session should not show mirror-only AGY/只读 pills.
+        const normalAgySession = makeSummary({
+            id: 'agy-normal',
+            metadata: { path: '/work/common', name: '普通AGY', flavor: 'agy' },
+        })
+        render(
+            <I18nProvider>
+                <SessionRowSummary session={normalAgySession} showDetailedStatus={true} />
             </I18nProvider>
         )
         expect(screen.queryByTestId('session-agy-badge')).toBeNull()
